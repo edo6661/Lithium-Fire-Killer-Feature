@@ -17,6 +17,7 @@ import {
   LogOut,
   Minus,
   Package,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -85,9 +86,37 @@ type DailyQuotaInfo = {
 };
 
 type StatusFilter = "ALL" | "PAID" | "PENDING" | "EXPIRED" | "FAILED" | "CANCELLED";
-type ChannelFilter = "ALL" | "QRIS" | "VA" | "MANUAL" | "EDC" | "RESELLER";
+type ManualChannel = "EDC" | "RESELLER" | "TRANSFER";
+type ChannelFilter = "ALL" | "QRIS" | "VA" | "MANUAL" | ManualChannel;
 type SortBy = "createdAt" | "paidAt" | "grandTotal" | "status" | "orderId";
 type SortDir = "asc" | "desc";
+type ManualModalMode = "create" | "edit";
+
+function isManualChannel(code: string | null | undefined): code is ManualChannel {
+  return code === "EDC" || code === "RESELLER" || code === "TRANSFER";
+}
+
+function manualChannelBadgeClass(code: ManualChannel): string {
+  switch (code) {
+    case "EDC":
+      return "bg-purple-100 text-purple-900 ring-1 ring-purple-200";
+    case "RESELLER":
+      return "bg-indigo-100 text-indigo-900 ring-1 ring-indigo-200";
+    case "TRANSFER":
+      return "bg-teal-100 text-teal-900 ring-1 ring-teal-200";
+  }
+}
+
+function manualChannelDotClass(code: ManualChannel): string {
+  switch (code) {
+    case "EDC":
+      return "bg-purple-600";
+    case "RESELLER":
+      return "bg-indigo-600";
+    case "TRANSFER":
+      return "bg-teal-600";
+  }
+}
 
 type ListMeta = {
   total: number;
@@ -246,18 +275,23 @@ export const InternalOrdersPage = () => {
     () => localStorage.getItem(DEV_TOOLS_KEY) === "1",
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [manualModalMode, setManualModalMode] =
+    useState<ManualModalMode>("create");
   const [manualOrderId, setManualOrderId] = useState("");
   const [manualCustomerName, setManualCustomerName] = useState("");
   const [manualCustomerEmail, setManualCustomerEmail] = useState("");
   const [manualCustomerPhone, setManualCustomerPhone] = useState("");
   const [manualCustomerAddress, setManualCustomerAddress] = useState("");
   const [manualCustomerNotes, setManualCustomerNotes] = useState("");
+  const [manualEditOriginalNotes, setManualEditOriginalNotes] = useState<
+    string | null
+  >(null);
   const [manualNotesTouched, setManualNotesTouched] = useState(false);
   const [manualNotesTaken, setManualNotesTaken] = useState(false);
   const [manualNotesAvailabilityChecking, setManualNotesAvailabilityChecking] =
     useState(false);
   const [manualGrandTotal, setManualGrandTotal] = useState("11.900.000");
-  const [manualChannel, setManualChannel] = useState<"EDC" | "RESELLER">("EDC");
+  const [manualChannel, setManualChannel] = useState<ManualChannel>("EDC");
   const [creatingManual, setCreatingManual] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
 
@@ -373,6 +407,17 @@ export const InternalOrdersPage = () => {
       return;
     }
 
+    // Edit mode: keep own serial — public availability API has no excludeOrderId.
+    if (
+      manualModalMode === "edit" &&
+      manualEditOriginalNotes &&
+      manualNotesSerial === manualEditOriginalNotes
+    ) {
+      setManualNotesTaken(false);
+      setManualNotesAvailabilityChecking(false);
+      return;
+    }
+
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setManualNotesAvailabilityChecking(true);
@@ -394,7 +439,7 @@ export const InternalOrdersPage = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [manualNotesSerial]);
+  }, [manualNotesSerial, manualModalMode, manualEditOriginalNotes]);
 
   useEffect(() => {
     if (!key) return;
@@ -707,7 +752,7 @@ export const InternalOrdersPage = () => {
     }
   };
 
-  const handleCreateManualSubmit = async (e: FormEvent) => {
+  const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!key) return;
     setManualNotesTouched(true);
@@ -720,23 +765,30 @@ export const InternalOrdersPage = () => {
     }
     setCreatingManual(true);
     setManualError(null);
+    const payload = {
+      key,
+      customerName: manualCustomerName.trim(),
+      customerEmail: manualCustomerEmail.trim(),
+      customerPhone: manualCustomerPhone.trim(),
+      customerAddress: manualCustomerAddress.trim(),
+      ...(manualNotesSerial ? { customerNotes: manualNotesSerial } : {}),
+      paymentChannelCode: manualChannel,
+      grandTotal: Number(manualGrandTotal.replace(/\D/g, "")) || 11900000,
+    };
     try {
+      const isEdit = manualModalMode === "edit";
       const res = await fetch(
-        `${API_BASE_URL}/api/internal/invoices/manual?key=${encodeURIComponent(key)}`,
+        isEdit
+          ? `${API_BASE_URL}/api/internal/invoices/${encodeURIComponent(manualOrderId.trim())}/manual?key=${encodeURIComponent(key)}`
+          : `${API_BASE_URL}/api/internal/invoices/manual?key=${encodeURIComponent(key)}`,
         {
-          method: "POST",
+          method: isEdit ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({
-            key,
-            orderId: manualOrderId.trim(),
-            customerName: manualCustomerName.trim(),
-            customerEmail: manualCustomerEmail.trim(),
-            customerPhone: manualCustomerPhone.trim(),
-            customerAddress: manualCustomerAddress.trim(),
-            ...(manualNotesSerial ? { customerNotes: manualNotesSerial } : {}),
-            paymentChannelCode: manualChannel,
-            grandTotal: Number(manualGrandTotal.replace(/\D/g, "")) || 11900000,
-          }),
+          body: JSON.stringify(
+            isEdit
+              ? payload
+              : { ...payload, orderId: manualOrderId.trim() },
+          ),
         },
       );
       const body = (await res.json()) as {
@@ -747,22 +799,35 @@ export const InternalOrdersPage = () => {
       if (!res.ok || !body.success) {
         throw new Error(body.message ?? `HTTP ${res.status}`);
       }
-      setNotice(body.message ?? "Invoice manual berhasil dibuat!");
+      setNotice(
+        body.message ??
+          (isEdit
+            ? "Invoice manual berhasil diperbarui!"
+            : "Invoice manual berhasil dibuat!"),
+      );
       if (body.stock) setStock(body.stock);
       setShowCreateModal(false);
+      setManualModalMode("create");
       setManualOrderId("");
       setManualCustomerName("");
       setManualCustomerEmail("");
       setManualCustomerPhone("");
       setManualCustomerAddress("");
       setManualCustomerNotes("");
+      setManualEditOriginalNotes(null);
       setManualNotesTouched(false);
       setManualNotesTaken(false);
       setManualGrandTotal("11.900.000");
       setManualChannel("EDC");
       await fetchRows(key, queryOpts);
     } catch (err) {
-      setManualError(err instanceof Error ? err.message : "Gagal membuat invoice manual");
+      setManualError(
+        err instanceof Error
+          ? err.message
+          : manualModalMode === "edit"
+            ? "Gagal memperbarui invoice manual"
+            : "Gagal membuat invoice manual",
+      );
     } finally {
       setCreatingManual(false);
     }
@@ -771,16 +836,41 @@ export const InternalOrdersPage = () => {
   const openManualModal = () => {
     const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, "");
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    setManualModalMode("create");
     setManualOrderId(`MAN-${dateStr}-${randomSuffix}`);
     setManualCustomerName("");
     setManualCustomerEmail("");
     setManualCustomerPhone("");
     setManualCustomerAddress("");
     setManualCustomerNotes("");
+    setManualEditOriginalNotes(null);
     setManualNotesTouched(false);
     setManualNotesTaken(false);
     setManualGrandTotal("11.900.000");
     setManualChannel("EDC");
+    setManualError(null);
+    setShowCreateModal(true);
+  };
+
+  const openEditManualModal = (row: InvoiceRow) => {
+    if (!isManualChannel(row.paymentChannelCode)) return;
+    const originalNotes = row.customerNotes?.trim() || null;
+    setManualModalMode("edit");
+    setManualOrderId(row.orderId);
+    setManualCustomerName(row.customerName ?? "");
+    setManualCustomerEmail(row.customerEmail ?? "");
+    setManualCustomerPhone(row.customerPhone ?? "");
+    setManualCustomerAddress(row.customerAddress ?? "");
+    setManualCustomerNotes(originalNotes ?? "");
+    setManualEditOriginalNotes(originalNotes);
+    setManualNotesTouched(false);
+    setManualNotesTaken(false);
+    setManualGrandTotal(
+      row.grandTotal > 0
+        ? row.grandTotal.toLocaleString("id-ID")
+        : "11.900.000",
+    );
+    setManualChannel(row.paymentChannelCode);
     setManualError(null);
     setShowCreateModal(true);
   };
@@ -1349,9 +1439,10 @@ export const InternalOrdersPage = () => {
                       ["ALL", "Semua channel"],
                       ["QRIS", "QRIS"],
                       ["VA", "VA"],
-                      ["MANUAL", "Manual (EDC/Reseller)"],
+                      ["MANUAL", "Manual (EDC/Reseller/Transfer)"],
                       ["EDC", "EDC"],
                       ["RESELLER", "Reseller"],
+                      ["TRANSFER", "Transfer"],
                     ] as const
                   ).map(([c, label]) => (
                     <button
@@ -1547,20 +1638,13 @@ export const InternalOrdersPage = () => {
                                 ) : null}
                               </td>
                               <td className="px-5 py-4 text-xs font-semibold">
-                                {row.paymentChannelCode === "EDC" ||
-                                  row.paymentChannelCode === "RESELLER" ? (
+                                {isManualChannel(row.paymentChannelCode) ? (
                                   <div>
                                     <span
-                                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide ${row.paymentChannelCode === "EDC"
-                                          ? "bg-purple-100 text-purple-900 ring-1 ring-purple-200"
-                                          : "bg-indigo-100 text-indigo-900 ring-1 ring-indigo-200"
-                                        }`}
+                                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide ${manualChannelBadgeClass(row.paymentChannelCode)}`}
                                     >
                                       <span
-                                        className={`size-1.5 rounded-full ${row.paymentChannelCode === "EDC"
-                                            ? "bg-purple-600"
-                                            : "bg-indigo-600"
-                                          }`}
+                                        className={`size-1.5 rounded-full ${manualChannelDotClass(row.paymentChannelCode)}`}
                                       />
                                       {row.paymentChannelCode} (Manual)
                                     </span>
@@ -1590,6 +1674,16 @@ export const InternalOrdersPage = () => {
                               </td>
                               <td className="px-5 py-4 text-xs text-slate-500">
                                 <Copyable value={row.orderId} mono />
+                                {isManualChannel(row.paymentChannelCode) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditManualModal(row)}
+                                    className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm transition hover:border-[#1A80C1]/40 hover:text-[#1A80C1]"
+                                  >
+                                    <Pencil className="size-3" />
+                                    Edit
+                                  </button>
+                                ) : null}
                               </td>
                               {devTools ? (
                                 <td className="px-5 py-4">
@@ -1680,14 +1774,22 @@ export const InternalOrdersPage = () => {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                   <div className="flex items-center gap-3">
                     <div className="flex size-10 items-center justify-center rounded-xl bg-[#1A80C1]/10 text-[#1A80C1]">
-                      <ShoppingBag className="size-5" />
+                      {manualModalMode === "edit" ? (
+                        <Pencil className="size-5" />
+                      ) : (
+                        <ShoppingBag className="size-5" />
+                      )}
                     </div>
                     <div>
                       <h3 className="text-lg font-black tracking-tight text-slate-900">
-                        Input Order Manual
+                        {manualModalMode === "edit"
+                          ? "Edit Order Manual"
+                          : "Input Order Manual"}
                       </h3>
                       <p className="text-xs font-semibold text-slate-500">
-                        Tambah pesanan offline (EDC / Reseller) — Otomatis LUNAS
+                        {manualModalMode === "edit"
+                          ? "Ubah data pesanan offline (EDC / Reseller / Transfer)"
+                          : "Tambah pesanan offline (EDC / Reseller / Transfer) — Otomatis LUNAS"}
                       </p>
                     </div>
                   </div>
@@ -1707,7 +1809,7 @@ export const InternalOrdersPage = () => {
                   </div>
                 ) : null}
 
-                <form onSubmit={handleCreateManualSubmit} className="mt-5 space-y-4">
+                <form onSubmit={handleManualSubmit} className="mt-5 space-y-4">
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
                       Order ID <span className="text-red-500">*</span>
@@ -1716,24 +1818,31 @@ export const InternalOrdersPage = () => {
                       <input
                         type="text"
                         required
+                        readOnly={manualModalMode === "edit"}
                         value={manualOrderId}
                         onChange={(e) => setManualOrderId(e.target.value)}
                         placeholder="mis. MAN-20260814-1001"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 outline-none focus:border-[#1A80C1] focus:bg-white"
+                        className={`w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 outline-none focus:border-[#1A80C1] ${
+                          manualModalMode === "edit"
+                            ? "cursor-not-allowed bg-slate-100 text-slate-600"
+                            : "bg-slate-50 focus:bg-white"
+                        }`}
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setManualOrderId(
-                            `MAN-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-${Math.floor(
-                              1000 + Math.random() * 9000,
-                            )}`,
-                          )
-                        }
-                        className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        Auto ID
-                      </button>
+                      {manualModalMode === "create" ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManualOrderId(
+                              `MAN-${new Date().toISOString().slice(2, 10).replace(/-/g, "")}-${Math.floor(
+                                1000 + Math.random() * 9000,
+                              )}`,
+                            )
+                          }
+                          className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          Auto ID
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1870,11 +1979,11 @@ export const InternalOrdersPage = () => {
                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
                       Tipe Transaksi (Channel) <span className="text-red-500">*</span>
                     </label>
-                    <div className="mt-2 grid grid-cols-2 gap-3">
+                    <div className="mt-2 grid grid-cols-3 gap-2 sm:gap-3">
                       <button
                         type="button"
                         onClick={() => setManualChannel("EDC")}
-                        className={`flex items-center justify-center gap-2 rounded-xl p-3 text-sm font-extrabold transition border ${manualChannel === "EDC"
+                        className={`flex items-center justify-center gap-2 rounded-xl p-3 text-xs font-extrabold transition border sm:text-sm ${manualChannel === "EDC"
                             ? "border-purple-500 bg-purple-50 text-purple-900 ring-2 ring-purple-400/20"
                             : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                           }`}
@@ -1886,13 +1995,25 @@ export const InternalOrdersPage = () => {
                       <button
                         type="button"
                         onClick={() => setManualChannel("RESELLER")}
-                        className={`flex items-center justify-center gap-2 rounded-xl p-3 text-sm font-extrabold transition border ${manualChannel === "RESELLER"
+                        className={`flex items-center justify-center gap-2 rounded-xl p-3 text-xs font-extrabold transition border sm:text-sm ${manualChannel === "RESELLER"
                             ? "border-indigo-500 bg-indigo-50 text-indigo-900 ring-2 ring-indigo-400/20"
                             : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                           }`}
                       >
                         <span className="size-2 rounded-full bg-indigo-600" />
                         BY RESELLER
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setManualChannel("TRANSFER")}
+                        className={`flex items-center justify-center gap-2 rounded-xl p-3 text-xs font-extrabold transition border sm:text-sm ${manualChannel === "TRANSFER"
+                            ? "border-teal-500 bg-teal-50 text-teal-900 ring-2 ring-teal-400/20"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          }`}
+                      >
+                        <span className="size-2 rounded-full bg-teal-600" />
+                        BY TRANSFER
                       </button>
                     </div>
                   </div>
@@ -1915,6 +2036,11 @@ export const InternalOrdersPage = () => {
                         <>
                           <Loader2 className="size-4 animate-spin" />
                           Menyimpan…
+                        </>
+                      ) : manualModalMode === "edit" ? (
+                        <>
+                          <Check className="size-4" />
+                          Simpan Perubahan
                         </>
                       ) : (
                         <>
