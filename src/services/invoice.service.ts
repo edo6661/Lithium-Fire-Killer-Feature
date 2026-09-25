@@ -12,10 +12,7 @@ import type {
   SyncInvoiceStatusData,
   YukkHealthReport,
 } from "../types/invoice";
-import {
-  ARKIV_WEB_STOCK_CUTOFF_DATE,
-  type ArkivWebPurchaseState,
-} from "../utils/stock-cutoff";
+import { type ArkivWebPurchaseState } from "../utils/stock-cutoff";
 
 export class InvoiceApiError extends Error {
   readonly statusCode: number;
@@ -318,18 +315,14 @@ export type ArkivStockData = {
 
 export function resolveArkivWebPurchaseState(
   stock: ArkivStockData | null | undefined,
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ): ArkivWebPurchaseState {
-  if (!stock) {
-    if (now >= ARKIV_WEB_STOCK_CUTOFF_DATE) return "OFFLINE_ONLY";
-    return "AVAILABLE";
-  }
+  if (!stock) return "AVAILABLE";
   if (stock.quantityRemaining <= 0 || stock.soldOut) return "SOLD_OUT";
-  if (now >= ARKIV_WEB_STOCK_CUTOFF_DATE) return "OFFLINE_ONLY";
   return "AVAILABLE";
 }
 
-/** Tidak bisa mulai checkout baru di web: stok habis atau penjualan web sudah ditutup. */
+/** Tidak bisa mulai checkout baru di web: stok habis. */
 export function isArkivPurchaseUnavailable(
   stock: ArkivStockData | null | undefined,
   now: Date = new Date(),

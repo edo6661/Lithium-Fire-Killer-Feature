@@ -1,26 +1,21 @@
 /**
- * Cutoff time untuk aturan stok web Arkiv:
- * Mulai 11 September 23:59 WIB (12 September WIB),
- * penjualan di web resmi ditutup total (tidak bisa dibeli di web lagi).
- * Jika masih ada stok di web, pembeli harus membeli offline di pameran Galeri ZEN1.
- * Jika stok di web sudah 0, muncul informasi stok telah habis.
+ * Aturan stok web Arkiv:
+ * - AVAILABLE jika quantityRemaining > 0 (atau unknown)
+ * - SOLD_OUT jika quantityRemaining <= 0
+ *
+ * Cutoff tanggal (sebelumnya 2026-09-11T23:59:00+07:00) sudah dinonaktifkan.
+ * Penjualan online tetap dibuka selama stok web masih ada.
+ * OFFLINE_ONLY tetap ada di tipe untuk kompatibilitas API/UI lama, tapi
+ * tidak lagi di-return dari helper ini.
  */
-export const ARKIV_WEB_STOCK_CUTOFF_DATE = new Date(
-  "2026-09-11T23:59:00+07:00",
-  // "2026-08-13T23:59:00+07:00",
-);
-
 export type ArkivWebPurchaseState = "AVAILABLE" | "OFFLINE_ONLY" | "SOLD_OUT";
 
 export function getArkivWebPurchaseState(
   quantityRemaining: number | null | undefined,
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ): ArkivWebPurchaseState {
   if (quantityRemaining != null && quantityRemaining <= 0) {
     return "SOLD_OUT";
-  }
-  if (now >= ARKIV_WEB_STOCK_CUTOFF_DATE) {
-    return "OFFLINE_ONLY";
   }
   return "AVAILABLE";
 }
