@@ -18,6 +18,7 @@ export const ABOUT_CONTENT = {
         { letter: "O", label: "Ownership" },
         { letter: "F", label: "Focus" },
         { letter: "I", label: "Integrity" },
+        { letter: "R", label: "Responsibility" },
         { letter: "E", label: "Excellence" },
       ],
     },
